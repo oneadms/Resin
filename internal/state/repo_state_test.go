@@ -106,8 +106,8 @@ func TestMigrateStateDB_LegacyBaselineAdvancesToLatest(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformStaticProxyURL {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformStaticProxyURL)
+	if version != latestStateVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, latestStateVersion)
 	}
 	if ok, err := hasTableColumn(db, "subscriptions", "incremental_alive_nodes"); err != nil || !ok {
 		t.Fatalf("expected migrated column subscriptions.incremental_alive_nodes, ok=%v err=%v", ok, err)
@@ -176,8 +176,8 @@ func TestMigrateStateDB_AddsIncrementalAliveNodesToLegacySubscriptions(t *testin
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformStaticProxyURL {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformStaticProxyURL)
+	if version != latestStateVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, latestStateVersion)
 	}
 	if ok, err := hasTableColumn(db, "platforms", "passive_circuit_breaker_disabled"); err != nil || !ok {
 		t.Fatalf("expected migrated column platforms.passive_circuit_breaker_disabled, ok=%v err=%v", ok, err)
@@ -254,8 +254,8 @@ func TestMigrateStateDB_NormalizesLegacyRandomMissAction(t *testing.T) {
 	if dirty {
 		t.Fatalf("schema_migrations dirty=true")
 	}
-	if version != stateVersionAddPlatformStaticProxyURL {
-		t.Fatalf("schema_migrations version: got %d, want %d", version, stateVersionAddPlatformStaticProxyURL)
+	if version != latestStateVersion {
+		t.Fatalf("schema_migrations version: got %d, want %d", version, latestStateVersion)
 	}
 	if ok, err := hasTableColumn(db, "subscriptions", "incremental_alive_nodes"); err != nil || !ok {
 		t.Fatalf("expected migrated column subscriptions.incremental_alive_nodes, ok=%v err=%v", ok, err)
@@ -797,4 +797,62 @@ func TestStateRepo_ConcurrentWrites(t *testing.T) {
 
 func itoa(i int) string {
 	return strconv.Itoa(i)
+}
+
+func TestMigrateStateDB_AddsDisableOnStatusCodesColumn(t *testing.T) {
+	db, err := OpenDB(t.TempDir() + "/state.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	if err := MigrateStateDB(db); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := hasTableColumn(db, "platforms", "disable_on_status_codes_json"); err != nil || !ok {
+		t.Fatalf("expected migrated column platforms.disable_on_status_codes_json, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestStateRepo_Platforms_DisableOnStatusCodes_RoundTripAndNormalize(t *testing.T) {
+	repo := newTestStateRepo(t)
+
+	p := model.Platform{
+		ID: "plat-codes", Name: "Codes", StickyTTLNs: 1000,
+		RegexFilters: []string{}, RegionFilters: []string{},
+		ReverseProxyMissAction: "TREAT_AS_EMPTY", AllocationPolicy: "BALANCED",
+		UpdatedAtNs: time.Now().UnixNano(),
+	}
+
+	// Duplicates and unsorted input are normalized to a sorted, unique list.
+	p.DisableOnStatusCodes = []int{403, 429, 403}
+	if err := repo.UpsertPlatform(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetPlatform("plat-codes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got.DisableOnStatusCodes) != "[403 429]" {
+		t.Fatalf("disable_on_status_codes: got %v, want [403 429]", got.DisableOnStatusCodes)
+	}
+
+	// Out-of-range codes are rejected.
+	p.DisableOnStatusCodes = []int{403, 999}
+	if err := repo.UpsertPlatform(p); err == nil {
+		t.Fatal("expected out-of-range disable_on_status_codes to fail")
+	}
+
+	// Clearing the list persists an empty rule.
+	p.DisableOnStatusCodes = nil
+	if err := repo.UpsertPlatform(p); err != nil {
+		t.Fatal(err)
+	}
+	list, err := repo.ListPlatforms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || len(list[0].DisableOnStatusCodes) != 0 {
+		t.Fatalf("expected empty disable_on_status_codes after update, got %+v", list)
+	}
 }

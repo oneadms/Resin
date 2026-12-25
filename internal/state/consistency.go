@@ -17,6 +17,8 @@ import (
 //  4. node_latency: remove entries whose node_hash is missing from nodes_static.
 //  5. leases: remove entries whose platform_id is missing from state.platforms
 //     OR whose node_hash is missing from nodes_static.
+//  6. platform_node_disables: remove entries whose platform_id is missing from
+//     state.platforms OR whose node_hash is missing from nodes_static.
 func RepairConsistency(stateDBPath string, cacheDB *sql.DB) error {
 	// ATTACH state.db so we can cross-query.
 	attachSQL := fmt.Sprintf("ATTACH DATABASE %q AS state_db", stateDBPath)
@@ -51,6 +53,11 @@ func RepairConsistency(stateDBPath string, cacheDB *sql.DB) error {
 
 		// 5. leases: orphan platform or orphan node
 		`DELETE FROM leases
+		 WHERE platform_id NOT IN (SELECT id FROM state_db.platforms)
+		    OR node_hash NOT IN (SELECT hash FROM nodes_static)`,
+
+		// 6. platform_node_disables: orphan platform or orphan node
+		`DELETE FROM platform_node_disables
 		 WHERE platform_id NOT IN (SELECT id FROM state_db.platforms)
 		    OR node_hash NOT IN (SELECT hash FROM nodes_static)`,
 	}

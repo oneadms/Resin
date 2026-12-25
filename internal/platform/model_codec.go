@@ -79,6 +79,7 @@ func NewConfiguredPlatform(
 	allocationPolicy string,
 	passiveCircuitBreakerDisabled bool,
 	staticProxyURL string,
+	disableOnStatusCodes []int,
 ) *Platform {
 	normalizedFixedHeaders, fixedHeaders, err := NormalizeFixedAccountHeaders(fixedAccountHeader)
 	if err != nil {
@@ -94,6 +95,7 @@ func NewConfiguredPlatform(
 	plat.AllocationPolicy = ParseAllocationPolicy(allocationPolicy)
 	plat.PassiveCircuitBreakerDisabled = passiveCircuitBreakerDisabled
 	plat.StaticProxyURL = strings.TrimSpace(staticProxyURL)
+	plat.DisableOnStatusCodes = append([]int(nil), disableOnStatusCodes...)
 	return plat
 }
 
@@ -135,6 +137,10 @@ func BuildFromModel(mp model.Platform) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode platform %s %w", mp.ID, err)
 	}
+	disableOnStatusCodes, err := NormalizeDisableOnStatusCodesFromInts(mp.DisableOnStatusCodes)
+	if err != nil {
+		return nil, fmt.Errorf("decode platform %s %w", mp.ID, err)
+	}
 	if emptyAccountBehavior == string(ReverseProxyEmptyAccountBehaviorFixedHeader) && fixedHeader == "" {
 		return nil, fmt.Errorf(
 			"decode platform %s reverse_proxy_fixed_account_header: required when reverse_proxy_empty_account_behavior is %s",
@@ -155,5 +161,6 @@ func BuildFromModel(mp model.Platform) (*Platform, error) {
 		mp.AllocationPolicy,
 		mp.PassiveCircuitBreakerDisabled,
 		staticProxyURL,
+		disableOnStatusCodes,
 	), nil
 }

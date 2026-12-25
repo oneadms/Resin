@@ -103,6 +103,7 @@ var platformPatchAllowedFields = map[string]bool{
 	"allocation_policy":                    true,
 	"passive_circuit_breaker_disabled":     true,
 	"static_proxy_url":                     true,
+	"disable_on_status_codes":              true,
 }
 
 var subscriptionPatchAllowedFields = map[string]bool{

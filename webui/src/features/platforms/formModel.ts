@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { allocationPolicies, emptyAccountBehaviors, missActions } from "./constants";
 import { parseHeaderLines, parseLinesToList } from "./formParsers";
+import { parseStatusCodes, statusCodeParseErrorMessage } from "./statusCodeParsers";
 import type { Platform, PlatformCreateInput, PlatformUpdateInput } from "./types";
 
 const platformNameForbiddenChars = ".:|/\\@?#%~";
@@ -19,6 +20,8 @@ function containsAny(source: string, chars: string): boolean {
 
 export const platformNameRuleHint = "平台名不能包含 .:|/\\@?#%~、空格、Tab、换行、回车，也不能为保留字。";
 export const staticProxyURLRuleHint = "支持 http、https、socks5、socks5h 代理 URL；留空表示不启用。";
+export const disableOnStatusCodesRuleHint =
+  "上游返回这些状态码时，立即在本平台禁用所用节点（仅影响本平台）。每行或用逗号分隔，例如 403。留空表示不启用。";
 
 export const platformFormSchema = z.object({
   name: z.string().trim()
@@ -40,6 +43,7 @@ export const platformFormSchema = z.object({
   reverse_proxy_fixed_account_header: z.string().optional(),
   allocation_policy: z.enum(allocationPolicies),
   passive_circuit_breaker_disabled: z.boolean(),
+  disable_on_status_codes_text: z.string().optional(),
   static_proxy_url: z.string().optional()
     .refine((value) => {
       const normalized = value?.trim() ?? "";
@@ -54,6 +58,14 @@ export const platformFormSchema = z.object({
       }
     }, staticProxyURLRuleHint),
 }).superRefine((value, ctx) => {
+  const parsedStatusCodes = parseStatusCodes(value.disable_on_status_codes_text);
+  if (!parsedStatusCodes.ok) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["disable_on_status_codes_text"],
+      message: statusCodeParseErrorMessage(parsedStatusCodes.error),
+    });
+  }
   if (
     value.reverse_proxy_empty_account_behavior === "FIXED_HEADER" &&
     parseHeaderLines(value.reverse_proxy_fixed_account_header).length === 0
@@ -78,6 +90,7 @@ export const defaultPlatformFormValues: PlatformFormValues = {
   reverse_proxy_fixed_account_header: "Authorization",
   allocation_policy: "BALANCED",
   passive_circuit_breaker_disabled: false,
+  disable_on_status_codes_text: "",
   static_proxy_url: "",
 };
 
@@ -95,8 +108,16 @@ export function platformToFormValues(platform: Platform): PlatformFormValues {
     reverse_proxy_fixed_account_header: platform.reverse_proxy_fixed_account_header,
     allocation_policy: platform.allocation_policy,
     passive_circuit_breaker_disabled: platform.passive_circuit_breaker_disabled,
+    disable_on_status_codes_text: (platform.disable_on_status_codes ?? []).join("\n"),
     static_proxy_url: platform.static_proxy_url,
   };
+}
+
+// The schema refuses to submit while the status-code text is invalid, so the
+// failure branch here is a defensive fallback rather than a normal path.
+function toDisableOnStatusCodes(input: string | undefined): number[] {
+  const parsed = parseStatusCodes(input);
+  return parsed.ok ? parsed.codes : [];
 }
 
 function toPlatformPayloadBase(values: PlatformFormValues) {
@@ -109,6 +130,7 @@ function toPlatformPayloadBase(values: PlatformFormValues) {
     reverse_proxy_fixed_account_header: parseHeaderLines(values.reverse_proxy_fixed_account_header).join("\n"),
     allocation_policy: values.allocation_policy,
     passive_circuit_breaker_disabled: values.passive_circuit_breaker_disabled,
+    disable_on_status_codes: toDisableOnStatusCodes(values.disable_on_status_codes_text),
     static_proxy_url: values.static_proxy_url?.trim() ?? "",
   };
 }

@@ -26,7 +26,12 @@ const (
 	stateVersionAddIncrementalAliveNodes         = 5
 	stateVersionAddPassiveCircuitBreakerDisabled = 6
 	stateVersionAddPlatformStaticProxyURL        = 7
-	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
+	stateVersionAddDisableOnStatusCodes          = 8
+
+	// latestStateVersion must always point at the highest state migration version.
+	// Tests use it to assert that legacy databases upgrade all the way.
+	latestStateVersion         = stateVersionAddDisableOnStatusCodes
+	stateLegacyBaselineVersion = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"
 )
@@ -117,12 +122,18 @@ func prepareLegacyStateBaseline(db *sql.DB, driver migratedb.Driver) error {
 	if err != nil {
 		return err
 	}
+	hasDisableOnStatusCodes, err := hasTableColumn(db, "platforms", "disable_on_status_codes_json")
+	if err != nil {
+		return err
+	}
 	hasIncrementalAliveNodes, err := hasTableColumn(db, "subscriptions", "incremental_alive_nodes")
 	if err != nil {
 		return err
 	}
 
 	switch {
+	case hasEmptyBehavior && hasFixedHeader && hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled && hasStaticProxyURL && hasDisableOnStatusCodes:
+		return setLegacyMigrationVersion(db, driver, stateVersionAddDisableOnStatusCodes)
 	case hasEmptyBehavior && hasFixedHeader && hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled && hasStaticProxyURL:
 		return setLegacyMigrationVersion(db, driver, stateVersionAddPlatformStaticProxyURL)
 	case hasEmptyBehavior && hasFixedHeader && hasIncrementalAliveNodes && hasPassiveCircuitBreakerDisabled:

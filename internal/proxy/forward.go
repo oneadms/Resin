@@ -384,6 +384,12 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	lifecycle.setHTTPStatus(resp.StatusCode)
 	lifecycle.setNetOK(true)
 
+	// The upstream really answered, so its status code is attributable to the
+	// selected node's egress. Apply the per-platform disable rule now.
+	if hasRoute && disableNodeForUpstreamStatus(p.health, route, resp.StatusCode) {
+		lifecycle.setNodeDisabledByStatus(resp.StatusCode)
+	}
+
 	// Copy end-to-end response headers and body.
 	lifecycle.addIngressBytes(copyEndToEndHeaders(w.Header(), resp.Header))
 	w.WriteHeader(resp.StatusCode)

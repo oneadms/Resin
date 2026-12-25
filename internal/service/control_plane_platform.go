@@ -34,6 +34,7 @@ type PlatformResponse struct {
 	AllocationPolicy                 string   `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    bool     `json:"passive_circuit_breaker_disabled"`
 	StaticProxyURL                   string   `json:"static_proxy_url"`
+	DisableOnStatusCodes             []int    `json:"disable_on_status_codes"`
 	UpdatedAt                        string   `json:"updated_at"`
 }
 
@@ -53,6 +54,7 @@ func platformToResponse(p model.Platform) PlatformResponse {
 		AllocationPolicy:                 p.AllocationPolicy,
 		PassiveCircuitBreakerDisabled:    p.PassiveCircuitBreakerDisabled,
 		StaticProxyURL:                   p.StaticProxyURL,
+		DisableOnStatusCodes:             platform.NormalizeDisableOnStatusCodesCopy(p.DisableOnStatusCodes),
 		UpdatedAt:                        time.Unix(0, p.UpdatedAtNs).UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -80,6 +82,7 @@ type platformConfig struct {
 	AllocationPolicy                 string
 	PassiveCircuitBreakerDisabled    bool
 	StaticProxyURL                   string
+	DisableOnStatusCodes             []int
 }
 
 func normalizePlatformMissAction(raw string) string {
@@ -127,6 +130,7 @@ func platformConfigFromModel(mp model.Platform) platformConfig {
 		AllocationPolicy:                 mp.AllocationPolicy,
 		PassiveCircuitBreakerDisabled:    mp.PassiveCircuitBreakerDisabled,
 		StaticProxyURL:                   mp.StaticProxyURL,
+		DisableOnStatusCodes:             platform.NormalizeDisableOnStatusCodesCopy(mp.DisableOnStatusCodes),
 	}
 }
 
@@ -143,6 +147,7 @@ func (cfg platformConfig) toModel(id string, updatedAtNs int64) model.Platform {
 		AllocationPolicy:                 cfg.AllocationPolicy,
 		PassiveCircuitBreakerDisabled:    cfg.PassiveCircuitBreakerDisabled,
 		StaticProxyURL:                   cfg.StaticProxyURL,
+		DisableOnStatusCodes:             platform.NormalizeDisableOnStatusCodesCopy(cfg.DisableOnStatusCodes),
 		UpdatedAtNs:                      updatedAtNs,
 	}
 }
@@ -164,6 +169,7 @@ func (cfg platformConfig) toRuntime(id string) (*platform.Platform, error) {
 		cfg.AllocationPolicy,
 		cfg.PassiveCircuitBreakerDisabled,
 		cfg.StaticProxyURL,
+		cfg.DisableOnStatusCodes,
 	), nil
 }
 
@@ -284,6 +290,11 @@ func validatePlatformConfig(cfg *platformConfig, validateRegionFilters bool) *Se
 	if err := setPlatformStaticProxyURL(cfg, cfg.StaticProxyURL); err != nil {
 		return err
 	}
+	codes, err := platform.NormalizeDisableOnStatusCodesFromInts(cfg.DisableOnStatusCodes)
+	if err != nil {
+		return invalidArg(err.Error())
+	}
+	cfg.DisableOnStatusCodes = codes
 	return nil
 }
 
@@ -355,6 +366,9 @@ type CreatePlatformRequest struct {
 	AllocationPolicy                 *string  `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    *bool    `json:"passive_circuit_breaker_disabled"`
 	StaticProxyURL                   *string  `json:"static_proxy_url"`
+	// DisableOnStatusCodes is a JSON array of integer status codes, e.g. [403, 429].
+	// It is decoded manually so non-integer elements are rejected cleanly.
+	DisableOnStatusCodes json.RawMessage `json:"disable_on_status_codes"`
 }
 
 // CreatePlatform creates a new platform.
@@ -416,6 +430,17 @@ func (s *ControlPlaneService) CreatePlatform(req CreatePlatformRequest) (*Platfo
 		if err := setPlatformStaticProxyURL(&cfg, *req.StaticProxyURL); err != nil {
 			return nil, err
 		}
+	}
+	if len(req.DisableOnStatusCodes) > 0 {
+		var raw any
+		if err := json.Unmarshal(req.DisableOnStatusCodes, &raw); err != nil {
+			return nil, invalidArg("disable_on_status_codes: must be an array of integer HTTP status codes")
+		}
+		codes, err := platform.ParseDisableOnStatusCodesJSON(raw)
+		if err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		cfg.DisableOnStatusCodes = codes
 	}
 	if err := validatePlatformConfig(&cfg, true); err != nil {
 		return nil, err
@@ -540,6 +565,13 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 		if err := setPlatformStaticProxyURL(&cfg, staticProxyURL); err != nil {
 			return nil, err
 		}
+	}
+	if raw, ok := patch["disable_on_status_codes"]; ok {
+		codes, err := platform.ParseDisableOnStatusCodesJSON(raw)
+		if err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		cfg.DisableOnStatusCodes = codes
 	}
 	if err := validatePlatformConfig(&cfg, regionFiltersPatched); err != nil {
 		return nil, err
