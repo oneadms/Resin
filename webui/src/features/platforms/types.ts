@@ -15,6 +15,7 @@ export type Platform = {
   allocation_policy: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled: boolean;
   static_proxy_url: string;
+  disable_on_status_codes: number[];
   updated_at: string;
 };
 
@@ -36,6 +37,7 @@ export type PlatformCreateInput = {
   allocation_policy?: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled?: boolean;
   static_proxy_url?: string;
+  disable_on_status_codes?: number[];
 };
 
 export type PlatformUpdateInput = {
@@ -49,4 +51,5 @@ export type PlatformUpdateInput = {
   allocation_policy?: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled?: boolean;
   static_proxy_url?: string;
+  disable_on_status_codes?: number[];
 };

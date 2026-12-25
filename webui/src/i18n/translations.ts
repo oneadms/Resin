@@ -716,6 +716,13 @@ const EXACT_ZH_TO_EN: Record<string, string> = {
   "总请求": "Total requests",
   "最近错误：{{message}}": "Recent error: {{message}}",
   "配置已更新（{{count}} 项变更）": "Config updated ({{count}} changes)",
+  "命中即禁用节点的状态码（可选）": "Status codes that disable the node (optional)",
+  "每行或用逗号分隔，例如 403": "One per line or comma-separated, e.g. 403",
+  "上游返回这些状态码时，立即在本平台禁用所用节点（仅影响本平台）。每行或用逗号分隔，例如 403。留空表示不启用。":
+    "When the upstream returns one of these status codes, the node used for that request is disabled immediately on this platform only. One per line or comma-separated, e.g. 403. Leave empty to turn off.",
+  "状态码必须是整数": "Status codes must be integers",
+  "状态码必须在 100 到 599 之间": "Status codes must be between 100 and 599",
+  "最多填写 32 个状态码": "At most 32 status codes are allowed",
 };
 
 export function translateDocumentTitle(locale: AppLocale): string {

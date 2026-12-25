@@ -260,6 +260,19 @@ func newTopologyRuntime(
 		OnNodeDynamicChanged: func(hash node.Hash) {
 			engine.MarkNodeDynamic(hash.Hex())
 		},
+		OnPlatformNodeDisableChanged: func(disable model.PlatformNodeDisable, deleted bool) {
+			// Disables are rare, so persist immediately rather than batching.
+			var err error
+			if deleted {
+				err = engine.DeletePlatformNodeDisable(disable.PlatformID, disable.NodeHash)
+			} else {
+				err = engine.UpsertPlatformNodeDisable(disable)
+			}
+			if err != nil {
+				log.Printf("[state] persist platform node disable (platform=%s node=%s deleted=%v): %v",
+					disable.PlatformID, disable.NodeHash, deleted, err)
+			}
+		},
 		OnNodeLatencyChanged: func(hash node.Hash, domain string) {
 			engine.MarkNodeLatency(hash.Hex(), domain)
 		},
@@ -472,6 +485,24 @@ func bootstrapTopology(
 		pool.RegisterPlatform(plat)
 	}
 	log.Printf("Loaded %d platforms from state.db", len(dbPlats))
+
+	// Restore platform-scoped node disables before any routable view is built,
+	// so disabled nodes never appear routable during startup.
+	disables, err := engine.LoadAllPlatformNodeDisables()
+	if err != nil {
+		return fmt.Errorf("load platform node disables: %w", err)
+	}
+	restored := 0
+	for _, d := range disables {
+		if err := pool.LoadPlatformNodeDisable(d); err != nil {
+			log.Printf("Warning: skip invalid platform node disable: %v", err)
+			continue
+		}
+		restored++
+	}
+	if restored > 0 {
+		log.Printf("Restored %d platform-scoped node disables from cache.db", restored)
+	}
 	return nil
 }
 

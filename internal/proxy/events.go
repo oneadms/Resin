@@ -70,6 +70,11 @@ type RequestLogEntry struct {
 	IngressBytes    int64  // bytes from upstream to client (header + body)
 	EgressBytes     int64  // bytes from client to upstream (header + body)
 
+	// NodeDisabledByStatus marks requests whose upstream status code disabled
+	// the selected node on this platform (disable_on_status_codes).
+	NodeDisabledByStatus     bool
+	NodeDisabledByStatusCode int
+
 	// Optional detail payload (mainly for reverse proxy request logging).
 	ReqHeaders           []byte
 	ReqHeadersLen        int

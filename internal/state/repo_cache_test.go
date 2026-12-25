@@ -355,3 +355,51 @@ func TestCacheRepo_FlushTx_RollbackOnFailure(t *testing.T) {
 		t.Fatalf("expected pre-existing node, got %s", loaded[0].Hash)
 	}
 }
+
+// --- platform_node_disables ---
+
+func TestCacheRepo_PlatformNodeDisables_RoundTrip(t *testing.T) {
+	repo := newTestCacheRepo(t)
+
+	if err := repo.UpsertPlatformNodeDisable(model.PlatformNodeDisable{
+		PlatformID: "plat-a", NodeHash: "aaa", Reason: "UPSTREAM_STATUS", StatusCode: 403, CreatedNs: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertPlatformNodeDisable(model.PlatformNodeDisable{
+		PlatformID: "plat-b", NodeHash: "aaa", Reason: "UPSTREAM_STATUS", StatusCode: 429, CreatedNs: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := repo.LoadAllPlatformNodeDisables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 2 {
+		t.Fatalf("expected 2 disables, got %d", len(loaded))
+	}
+
+	// Same node is independently disabled on two platforms.
+	if err := repo.DeletePlatformNodeDisable("plat-a", "aaa"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = repo.LoadAllPlatformNodeDisables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || loaded[0].PlatformID != "plat-b" {
+		t.Fatalf("expected only plat-b disable to remain, got %+v", loaded)
+	}
+
+	// Upsert on an existing key updates rather than duplicates.
+	if err := repo.UpsertPlatformNodeDisable(model.PlatformNodeDisable{
+		PlatformID: "plat-b", NodeHash: "aaa", Reason: "MANUAL", StatusCode: 0, CreatedNs: 300,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ = repo.LoadAllPlatformNodeDisables()
+	if len(loaded) != 1 || loaded[0].Reason != "MANUAL" || loaded[0].CreatedNs != 300 {
+		t.Fatalf("expected upsert to update in place, got %+v", loaded)
+	}
+}

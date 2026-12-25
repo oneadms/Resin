@@ -31,6 +31,7 @@ import {
   platformNameRuleHint,
   platformToFormValues,
   staticProxyURLRuleHint,
+  disableOnStatusCodesRuleHint,
   toPlatformUpdateInput,
   type PlatformFormValues,
 } from "./formModel";
@@ -390,6 +391,24 @@ export function PlatformDetailPage() {
                       {t(staticProxyURLRuleHint)}
                     </p>
                   </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="detail-edit-disable-on-status-codes">
+                  {t("命中即禁用节点的状态码（可选）")}
+                </label>
+                <Textarea
+                  id="detail-edit-disable-on-status-codes"
+                  rows={2}
+                  placeholder={t("每行或用逗号分隔，例如 403")}
+                  invalid={Boolean(editForm.formState.errors.disable_on_status_codes_text)}
+                  {...editForm.register("disable_on_status_codes_text")}
+                />
+                {editForm.formState.errors.disable_on_status_codes_text?.message ? (
+                  <p className="field-error">{t(editForm.formState.errors.disable_on_status_codes_text.message)}</p>
+                ) : null}
+                <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                  {t(disableOnStatusCodesRuleHint)}
+                </p>
+              </div>
 
                   <div className="field-group">
                     <label className="field-label" htmlFor="detail-edit-miss-action">

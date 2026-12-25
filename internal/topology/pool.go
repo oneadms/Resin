@@ -6,12 +6,14 @@ package topology
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/platform"
@@ -32,6 +34,9 @@ type GlobalNodePool struct {
 
 	// Subscription lookup — injected by SubscriptionManager.
 	subLookup func(subID string) *subscription.Subscription
+
+	// onPlatformNodeDisableChanged persists platform-scoped node disables.
+	onPlatformNodeDisableChanged func(disable model.PlatformNodeDisable, deleted bool)
 
 	// GeoIP lookup — injected at construction.
 	geoLookup platform.GeoLookupFunc
@@ -65,6 +70,10 @@ type PoolConfig struct {
 	MaxConsecutiveFailures func() int
 	LatencyDecayWindow     func() time.Duration
 	LatencyAuthorities     func() []string
+
+	// OnPlatformNodeDisableChanged persists platform-scoped node disables.
+	// Optional (nil in tests without persistence). deleted=true removes the row.
+	OnPlatformNodeDisableChanged func(disable model.PlatformNodeDisable, deleted bool)
 }
 
 var (
@@ -82,20 +91,21 @@ func NewGlobalNodePool(cfg PoolConfig) *GlobalNodePool {
 	}
 
 	return &GlobalNodePool{
-		nodes:                  xsync.NewMap[node.Hash, *node.NodeEntry](),
-		subLookup:              cfg.SubLookup,
-		geoLookup:              cfg.GeoLookup,
-		onNodeAdded:            cfg.OnNodeAdded,
-		onNodeRemoved:          cfg.OnNodeRemoved,
-		onSubNodeChanged:       cfg.OnSubNodeChanged,
-		onNodeDynamicChanged:   cfg.OnNodeDynamicChanged,
-		onNodeLatencyChanged:   cfg.OnNodeLatencyChanged,
-		maxLatencyTableEntries: cfg.MaxLatencyTableEntries,
-		maxConsecutiveFailures: maxConsecutiveFailuresFn,
-		latencyDecayWindow:     cfg.LatencyDecayWindow,
-		latencyAuthorities:     cfg.LatencyAuthorities,
-		platformByID:           make(map[string]*platform.Platform),
-		platformByName:         make(map[string]*platform.Platform),
+		nodes:                        xsync.NewMap[node.Hash, *node.NodeEntry](),
+		subLookup:                    cfg.SubLookup,
+		geoLookup:                    cfg.GeoLookup,
+		onNodeAdded:                  cfg.OnNodeAdded,
+		onNodeRemoved:                cfg.OnNodeRemoved,
+		onSubNodeChanged:             cfg.OnSubNodeChanged,
+		onNodeDynamicChanged:         cfg.OnNodeDynamicChanged,
+		onNodeLatencyChanged:         cfg.OnNodeLatencyChanged,
+		maxLatencyTableEntries:       cfg.MaxLatencyTableEntries,
+		maxConsecutiveFailures:       maxConsecutiveFailuresFn,
+		latencyDecayWindow:           cfg.LatencyDecayWindow,
+		latencyAuthorities:           cfg.LatencyAuthorities,
+		platformByID:                 make(map[string]*platform.Platform),
+		platformByName:               make(map[string]*platform.Platform),
+		onPlatformNodeDisableChanged: cfg.OnPlatformNodeDisableChanged,
 	}
 }
 
@@ -218,17 +228,22 @@ func (p *GlobalNodePool) ReplacePlatform(next *platform.Platform) error {
 		return ErrPlatformNotRegistered
 	}
 
+	// Platform-scoped disables are runtime state, not configuration. They must
+	// survive config edits, which replace the Platform instance wholesale, and
+	// must be copied BEFORE the view is built so disabled nodes never appear
+	// in the new instance's routable view.
+	current, ok := p.GetPlatform(next.ID)
+	if !ok || current == nil {
+		return ErrPlatformNotRegistered
+	}
+	next.CopyDisabledNodesFrom(current)
+
 	// Build the new platform's view before publish so readers never observe
 	// an empty, not-yet-built view due only to replacement.
 	p.RebuildPlatform(next)
 
 	p.platMu.Lock()
 	defer p.platMu.Unlock()
-
-	current, ok := p.platformByID[next.ID]
-	if !ok {
-		return ErrPlatformNotRegistered
-	}
 
 	if next.Name != "" {
 		if existingByName, exists := p.platformByName[next.Name]; exists && existingByName != current {
@@ -415,6 +430,78 @@ func (p *GlobalNodePool) SetNodeManualDisabled(hash node.Hash, disabled bool) bo
 		p.onNodeDynamicChanged(hash)
 	}
 	return true
+}
+
+// DisableNodeForPlatform disables a node on a single platform and removes it
+// from that platform's routable view immediately. The node remains routable on
+// every other platform, and its global manual-disable state is untouched.
+// Returns true when the platform-scoped state changed.
+func (p *GlobalNodePool) DisableNodeForPlatform(platformID string, hash node.Hash, reason string, statusCode int) bool {
+	plat, ok := p.GetPlatform(platformID)
+	if !ok || plat == nil {
+		return false
+	}
+	changed := plat.DisableNode(hash, reason, statusCode)
+	if !changed {
+		return false
+	}
+	entry := plat.DisabledNodes()[hash]
+	p.persistPlatformNodeDisable(model.PlatformNodeDisable{
+		PlatformID: platformID,
+		NodeHash:   hash.Hex(),
+		Reason:     entry.Reason,
+		StatusCode: entry.Status,
+		CreatedNs:  entry.CreatedNs,
+	}, false)
+	return true
+}
+
+// EnableNodeForPlatform clears a platform-scoped disable and re-evaluates the
+// node for that platform's routable view. Returns true when the state changed.
+func (p *GlobalNodePool) EnableNodeForPlatform(platformID string, hash node.Hash) bool {
+	plat, ok := p.GetPlatform(platformID)
+	if !ok || plat == nil {
+		return false
+	}
+	if !plat.EnableNode(hash, p.GetEntry, p.MakeSubLookup(), p.geoLookup) {
+		return false
+	}
+	p.persistPlatformNodeDisable(model.PlatformNodeDisable{
+		PlatformID: platformID,
+		NodeHash:   hash.Hex(),
+	}, true)
+	return true
+}
+
+// LoadPlatformNodeDisable seeds a platform-scoped disable during bootstrap,
+// before the routable views are rebuilt.
+func (p *GlobalNodePool) LoadPlatformNodeDisable(disable model.PlatformNodeDisable) error {
+	hash, err := node.ParseHex(disable.NodeHash)
+	if err != nil {
+		return fmt.Errorf("parse node_hash %q: %w", disable.NodeHash, err)
+	}
+	plat, ok := p.GetPlatform(disable.PlatformID)
+	if !ok || plat == nil {
+		return nil // platform was deleted; consistency repair drops the row
+	}
+	plat.LoadDisabledNode(hash, platform.DisabledNodeEntry{
+		Reason:    disable.Reason,
+		Status:    disable.StatusCode,
+		CreatedNs: disable.CreatedNs,
+	})
+	return nil
+}
+
+func (p *GlobalNodePool) persistPlatformNodeDisable(disable model.PlatformNodeDisable, deleted bool) {
+	if p.onPlatformNodeDisableChanged != nil {
+		p.onPlatformNodeDisableChanged(disable, deleted)
+	}
+}
+
+// IsNodeDisabledOnPlatform reports whether a node is disabled on a platform.
+func (p *GlobalNodePool) IsNodeDisabledOnPlatform(platformID string, hash node.Hash) bool {
+	plat, ok := p.GetPlatform(platformID)
+	return ok && plat != nil && plat.IsNodeDisabled(hash)
 }
 
 // MakeHealthyAndEnabledEvaluator builds a predicate for pool-context health

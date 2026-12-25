@@ -16,6 +16,7 @@ type Platform struct {
 	AllocationPolicy                 string `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    bool   `json:"passive_circuit_breaker_disabled"`
 	StaticProxyURL                   string `json:"static_proxy_url"`
+	DisableOnStatusCodes             []int  `json:"disable_on_status_codes"`
 	UpdatedAtNs                      int64  `json:"updated_at_ns"`
 }
 
@@ -40,6 +41,22 @@ type AccountHeaderRule struct {
 	URLPrefix   string `json:"url_prefix"`
 	Headers     []string
 	UpdatedAtNs int64 `json:"updated_at_ns"`
+}
+
+// PlatformNodeDisable records a node disabled on a single platform.
+// It is platform-scoped: the node stays routable on every other platform.
+type PlatformNodeDisable struct {
+	PlatformID string `json:"platform_id"`
+	NodeHash   string `json:"node_hash"`
+	Reason     string `json:"reason"`
+	StatusCode int    `json:"status_code"`
+	CreatedNs  int64  `json:"created_at_ns"`
+}
+
+// PlatformNodeDisableKey is the primary key of platform_node_disables.
+type PlatformNodeDisableKey struct {
+	PlatformID string
+	NodeHash   string
 }
 
 // NodeStatic holds the immutable portion of a node's data.

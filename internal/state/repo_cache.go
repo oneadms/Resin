@@ -324,6 +324,58 @@ func bulkExecTx(tx *sql.Tx, query string, n int, execFn func(stmt *sql.Stmt, i i
 
 // bulkExec runs a prepared statement in its own transaction for n rows.
 // Used by individual BulkUpsert*/BulkDelete* methods (tests, bootstrap).
+// --- platform_node_disables ---
+
+// upsertPlatformNodeDisableSQL and deletePlatformNodeDisableSQL operate on a
+// single (platform_id, node_hash) row. Disables are rare (one write per
+// matched upstream status code), so they bypass the batched dirty-set flush
+// and persist immediately.
+const (
+	upsertPlatformNodeDisableSQL = `
+		INSERT INTO platform_node_disables (platform_id, node_hash, reason, status_code, created_at_ns)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(platform_id, node_hash) DO UPDATE SET
+			reason        = excluded.reason,
+			status_code   = excluded.status_code,
+			created_at_ns = excluded.created_at_ns`
+
+	deletePlatformNodeDisableSQL = `DELETE FROM platform_node_disables WHERE platform_id = ? AND node_hash = ?`
+)
+
+// UpsertPlatformNodeDisable persists a platform-scoped node disable.
+func (r *CacheRepo) UpsertPlatformNodeDisable(d model.PlatformNodeDisable) error {
+	_, err := r.db.Exec(
+		upsertPlatformNodeDisableSQL,
+		d.PlatformID, d.NodeHash, d.Reason, d.StatusCode, d.CreatedNs,
+	)
+	return err
+}
+
+// DeletePlatformNodeDisable removes a platform-scoped node disable.
+func (r *CacheRepo) DeletePlatformNodeDisable(platformID, nodeHash string) error {
+	_, err := r.db.Exec(deletePlatformNodeDisableSQL, platformID, nodeHash)
+	return err
+}
+
+// LoadAllPlatformNodeDisables reads every platform-scoped node disable.
+func (r *CacheRepo) LoadAllPlatformNodeDisables() ([]model.PlatformNodeDisable, error) {
+	rows, err := r.db.Query(`SELECT platform_id, node_hash, reason, status_code, created_at_ns FROM platform_node_disables`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []model.PlatformNodeDisable
+	for rows.Next() {
+		var d model.PlatformNodeDisable
+		if err := rows.Scan(&d.PlatformID, &d.NodeHash, &d.Reason, &d.StatusCode, &d.CreatedNs); err != nil {
+			return nil, err
+		}
+		result = append(result, d)
+	}
+	return result, rows.Err()
+}
+
 func (r *CacheRepo) bulkExec(query string, n int, execFn func(stmt *sql.Stmt, i int) error) error {
 	if n == 0 {
 		return nil

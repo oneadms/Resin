@@ -12,6 +12,7 @@ type ApiPlatform = Omit<Platform, "regex_filters" | "region_filters"> & {
   reverse_proxy_fixed_account_header?: string | null;
   passive_circuit_breaker_disabled?: boolean | null;
   static_proxy_url?: string | null;
+  disable_on_status_codes?: number[] | null;
 };
 
 function parseMissAction(raw: ApiPlatform["reverse_proxy_miss_action"]): Platform["reverse_proxy_miss_action"] {
@@ -19,6 +20,15 @@ function parseMissAction(raw: ApiPlatform["reverse_proxy_miss_action"]): Platfor
     return raw;
   }
   throw new Error(`invalid reverse_proxy_miss_action: ${String(raw)}`);
+}
+
+// Only integer HTTP status codes are kept, so a malformed server value can
+// never widen the disable rule.
+function normalizeStatusCodes(raw: ApiPlatform["disable_on_status_codes"]): number[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((code): code is number => typeof code === "number" && Number.isInteger(code));
 }
 
 function normalizePlatform(raw: ApiPlatform): Platform {
@@ -39,6 +49,7 @@ function normalizePlatform(raw: ApiPlatform): Platform {
     passive_circuit_breaker_disabled:
       typeof raw.passive_circuit_breaker_disabled === "boolean" ? raw.passive_circuit_breaker_disabled : false,
     static_proxy_url: typeof raw.static_proxy_url === "string" ? raw.static_proxy_url : "",
+    disable_on_status_codes: normalizeStatusCodes(raw.disable_on_status_codes),
   };
 }
 
@@ -103,6 +114,12 @@ export async function resetPlatform(id: string): Promise<Platform> {
     method: "POST",
   });
   return normalizePlatform(data);
+}
+
+export async function enablePlatformNode(platformId: string, nodeHash: string): Promise<void> {
+  await apiRequest<void>(`${basePath}/${platformId}/disabled-nodes/${encodeURIComponent(nodeHash)}`, {
+    method: "DELETE",
+  });
 }
 
 export async function rebuildPlatform(id: string): Promise<void> {

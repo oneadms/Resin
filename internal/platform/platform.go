@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"regexp"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Resinat/Resin/internal/node"
 )
@@ -41,6 +42,17 @@ type Platform struct {
 	AllocationPolicy                 AllocationPolicy
 	PassiveCircuitBreakerDisabled    bool
 	StaticProxyURL                   string
+	// DisableOnStatusCodes lists upstream HTTP status codes that trigger an
+	// immediate per-platform node disable (e.g. 403 when an egress IP is
+	// blocked by the upstream service). Empty disables the rule.
+	DisableOnStatusCodes []int
+
+	// Platform-scoped node disables. This is independent of the global
+	// operator-controlled manual disable: a node disabled here is still
+	// routable from every other platform.
+	disabledMu    sync.RWMutex
+	disabledNodes map[node.Hash]DisabledNodeEntry
+	disabledSize  atomic.Int64
 
 	// Routable view & its lock.
 	// viewMu serializes both FullRebuild and NotifyDirty.
@@ -56,6 +68,7 @@ func NewPlatform(id, name string, regexFilters []*regexp.Regexp, regionFilters [
 		RegexFilters:  regexFilters,
 		RegionFilters: regionFilters,
 		view:          NewRoutableView(),
+		disabledNodes: make(map[node.Hash]DisabledNodeEntry),
 	}
 }
 
@@ -117,6 +130,9 @@ func (p *Platform) evaluateNode(
 ) bool {
 	// 0. Disabled nodes are never routable.
 	if entry.IsDisabled(subLookup) {
+		return false
+	}
+	if p.IsNodeDisabled(entry.Hash) {
 		return false
 	}
 

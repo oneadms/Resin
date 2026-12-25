@@ -98,6 +98,13 @@ func (l *requestLifecycle) setProxyError(pe *ProxyError) {
 	l.log.ResinError = pe.ResinError
 }
 
+// setNodeDisabledByStatus records that this request's upstream status code
+// triggered a platform-scoped disable of the selected node.
+func (l *requestLifecycle) setNodeDisabledByStatus(statusCode int) {
+	l.log.NodeDisabledByStatus = true
+	l.log.NodeDisabledByStatusCode = statusCode
+}
+
 func (l *requestLifecycle) setUpstreamError(stage string, err error) {
 	if l.log.UpstreamStage == "" && stage != "" {
 		l.log.UpstreamStage = stage

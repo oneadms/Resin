@@ -31,6 +31,7 @@ import {
   platformFormSchema,
   platformNameRuleHint,
   staticProxyURLRuleHint,
+  disableOnStatusCodesRuleHint,
   toPlatformCreateInput,
   type PlatformFormValues,
 } from "./formModel";
@@ -282,6 +283,24 @@ export function PlatformPage() {
                 ) : null}
                 <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
                   {t(staticProxyURLRuleHint)}
+                </p>
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="create-disable-on-status-codes">
+                  {t("命中即禁用节点的状态码（可选）")}
+                </label>
+                <Textarea
+                  id="create-disable-on-status-codes"
+                  rows={2}
+                  placeholder={t("每行或用逗号分隔，例如 403")}
+                  invalid={Boolean(createForm.formState.errors.disable_on_status_codes_text)}
+                  {...createForm.register("disable_on_status_codes_text")}
+                />
+                {createForm.formState.errors.disable_on_status_codes_text?.message ? (
+                  <p className="field-error">{t(createForm.formState.errors.disable_on_status_codes_text.message)}</p>
+                ) : null}
+                <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                  {t(disableOnStatusCodesRuleHint)}
                 </p>
               </div>
 
